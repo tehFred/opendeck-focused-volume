@@ -1,0 +1,45 @@
+{
+  "Name": "Focused App Volume",
+  "Description": "Control the volume of whichever application is currently focused in KDE Plasma.",
+  "Author": "tehFred",
+  "Version": "0.1.0",
+  "CodePaths": {
+    "x86_64-unknown-linux-gnu": "x86_64-unknown-linux-gnu/bin/opendeck-focused-volume",
+    "aarch64-unknown-linux-gnu": "aarch64-unknown-linux-gnu/bin/opendeck-focused-volume"
+  },
+  "CodePathLin": "x86_64-unknown-linux-gnu/bin/opendeck-focused-volume",
+  "Icon": "icons/appVolume",
+  "Category": "Focused App Volume",
+  "OS": [
+    {
+      "Platform": "linux"
+    }
+  ],
+  "Actions": [
+    {
+      "Icon": "icons/appVolume",
+      "Name": "Focused App Volume",
+      "States": [
+        {
+          "Image": "icons/appVolume"
+        }
+      ],
+      "Controllers": [
+        "Keypad",
+        "Encoder"
+      ],
+      "SupportedInMultiActions": true,
+      "Tooltip": "Control the currently focused application's volume",
+      "Encoder": {
+        "layout": "$B1",
+        "TriggerDescription": {
+          "Rotate": "Adjust focused application volume",
+          "Push": "Toggle focused application mute",
+          "Touch": "Toggle focused application mute"
+        }
+      },
+      "UUID": "io.github.tehfred.focusedvolume.focusedappvolume",
+      "PropertyInspectorPath": "propertyInspector/focusedAppVolume.html"
+    }
+  ]
+}

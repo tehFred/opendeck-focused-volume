@@ -1,0 +1,21 @@
+[package]
+name = "opendeck-focused-volume"
+version = "0.1.0"
+authors = ["tehFred"]
+license = "GPL-3.0-or-later"
+edition = "2024"
+description = "Focused application volume control for OpenDeck on KDE Plasma and PipeWire"
+repository = "https://github.com/tehFred/opendeck-focused-volume"
+
+[dependencies]
+openaction = "2.7"
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+base64 = "0.22"
+log = "0.4"
+simplelog = "0.12"
+
+[[bin]]
+name = "opendeck-focused-volume"
+path = "src/main.rs"

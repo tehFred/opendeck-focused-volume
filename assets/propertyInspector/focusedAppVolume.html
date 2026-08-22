@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8" />
+	<script>
+		let update = () => {};
+
+		function connectElgatoStreamDeckSocket(inPort, inPropertyInspectorUUID, inRegisterEvent, inInfo, inActionInfo) {
+			const websocket = new WebSocket("ws://localhost:" + inPort);
+			inActionInfo = JSON.parse(inActionInfo);
+
+			websocket.onopen = () => {
+				websocket.send(JSON.stringify({
+					event: inRegisterEvent,
+					uuid: inPropertyInspectorUUID
+				}));
+			};
+
+			const settings = inActionInfo.payload.settings;
+			const step = document.getElementById("step");
+			const stepValue = document.getElementById("stepValue");
+			const unmute = document.getElementById("unmute");
+			const mute = document.getElementById("mute");
+
+			step.value = settings.step ?? 5;
+			stepValue.innerText = step.value + "%";
+			unmute.value = settings.unmute_color ?? "#3db36b";
+			mute.value = settings.mute_color ?? "#ff3b30";
+
+			step.addEventListener("input", () => {
+				stepValue.innerText = step.value + "%";
+			});
+
+			update = () => {
+				websocket.send(JSON.stringify({
+					event: "setSettings",
+					context: inActionInfo.context,
+					payload: {
+						step: parseInt(step.value, 10),
+						mode: "up",
+						unmute_color: unmute.value,
+						mute_color: mute.value
+					}
+				}));
+			};
+		}
+	</script>
+	<link rel="stylesheet" href="sdpi.css" />
+</head>
+<body>
+	<div class="sdpi-wrapper">
+		<div class="action-title">Focused App Volume</div>
+		<div class="action-desc">
+			Controls whichever KDE window currently has focus.
+			Rotate for volume; press or tap to mute.
+		</div>
+
+		<div class="sdpi-item">
+			<div class="sdpi-item-label">Step (<span id="stepValue">5%</span>)</div>
+			<input id="step" class="sdpi-item-value"
+			       type="range" min="1" max="20" value="5"
+			       onchange="update()" />
+		</div>
+
+		<div class="sdpi-item">
+			<div class="sdpi-item-label">Bar color</div>
+			<input id="unmute" class="sdpi-item-value"
+			       type="color" value="#3db36b"
+			       onchange="update()" />
+		</div>
+
+		<div class="sdpi-item">
+			<div class="sdpi-item-label">Muted color</div>
+			<input id="mute" class="sdpi-item-value"
+			       type="color" value="#ff3b30"
+			       onchange="update()" />
+		</div>
+	</div>
+</body>
+</html>
