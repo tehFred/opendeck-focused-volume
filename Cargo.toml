@@ -1,6 +1,6 @@
 [package]
 name = "opendeck-focused-volume"
-version = "0.1.0"
+version = "0.1.1"
 authors = ["tehFred"]
 license = "GPL-3.0-or-later"
 edition = "2024"

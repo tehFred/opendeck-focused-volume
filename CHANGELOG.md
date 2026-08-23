@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1 - 2026-08-23
+
+- Renamed the plugin to KDE Focused App Volume to make the current KDE Plasma requirement explicit.
+
 ## 0.1.0 - 2026-08-22
 
 Initial release.

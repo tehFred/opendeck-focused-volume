@@ -1,4 +1,4 @@
-# Focused App Volume for OpenDeck
+# KDE Focused App Volume for OpenDeck
 
 A Linux/OpenDeck plugin that makes a Stream Deck+ dial automatically control the volume of whichever application currently has focus.
 
