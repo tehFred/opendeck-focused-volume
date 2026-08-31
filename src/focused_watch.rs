@@ -1,12 +1,13 @@
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
-use std::process::Command as ProcessCommand;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use base64::Engine;
 use openaction::*;
 use serde_json::{Value, json};
+
+use crate::host;
+use crate::sandbox::{self, SandboxInfo};
 
 const ACTION_UUID: &str = "io.github.tehfred.focusedvolume.focusedappvolume";
 
@@ -77,29 +78,6 @@ pub(crate) fn optimistic_toggle_mute(pid: u32) -> Option<DisplayState> {
 	})
 }
 
-fn host_bytes(program: &str, args: &[&str]) -> Option<Vec<u8>> {
-	let mut cmd = if Path::new("/.flatpak-info").exists() {
-		let mut c = ProcessCommand::new("flatpak-spawn");
-		c.arg("--host").arg(program);
-		c
-	} else {
-		ProcessCommand::new(program)
-	};
-
-	let output = cmd.args(args).output().ok()?;
-
-	if !output.status.success() {
-		return None;
-	}
-
-	Some(output.stdout)
-}
-
-fn host_text(program: &str, args: &[&str]) -> Option<String> {
-	let bytes = host_bytes(program, args)?;
-	Some(String::from_utf8_lossy(&bytes).trim().to_owned())
-}
-
 fn focused_window() -> Option<(u32, String)> {
 	let script = r#"
 pid="$(kdotool getactivewindow getwindowpid)" || exit 1
@@ -107,7 +85,7 @@ class="$(kdotool getactivewindow getwindowclassname 2>/dev/null || true)"
 printf '%s\n%s\n' "$pid" "$class"
 "#;
 
-	let output = host_text("sh", &["-lc", script])?;
+	let output = host::text("sh", &["-lc", script])?;
 	let mut lines = output.lines();
 
 	let pid = lines.next()?.trim().parse::<u32>().ok()?;
@@ -148,7 +126,7 @@ fn process_tree_pids(root: u32) -> HashSet<u32> {
 	let mut result = HashSet::new();
 	result.insert(root);
 
-	let Some(output) = host_text("ps", &["-eo", "pid=,ppid="]) else {
+	let Some(output) = host::text("ps", &["-eo", "pid=,ppid="]) else {
 		return result;
 	};
 
@@ -179,21 +157,36 @@ fn process_tree_pids(root: u32) -> HashSet<u32> {
 	result
 }
 
-fn resolve_audio_nodes(pid: u32) -> Vec<(u32, String)> {
-	let process_pids = process_tree_pids(pid);
+fn process_tree_binaries(process_pids: &HashSet<u32>) -> HashSet<String> {
+	let mut result = HashSet::new();
 
-	let Some(dump) = host_text("pw-dump", &[]) else {
-		return Vec::new();
+	let Some(output) = host::text("ps", &["-eo", "pid=,comm="]) else {
+		return result;
 	};
 
-	let Ok(all) = serde_json::from_str::<Value>(&dump) else {
-		return Vec::new();
-	};
+	for line in output.lines() {
+		let mut parts = line.trim().splitn(2, char::is_whitespace);
+		let Some(pid_str) = parts.next() else {
+			continue;
+		};
+		let Some(comm) = parts.next() else {
+			continue;
+		};
+		let Ok(pid) = pid_str.trim().parse::<u32>() else {
+			continue;
+		};
+		if process_pids.contains(&pid) {
+			result.insert(comm.trim().to_owned());
+		}
+	}
 
-	let Some(objects) = all.as_array() else {
-		return Vec::new();
-	};
+	result
+}
 
+fn collect_clients<F>(objects: &[Value], accept: F) -> (HashSet<u64>, HashMap<u64, String>)
+where
+	F: Fn(&Value) -> bool,
+{
 	let mut clients = HashSet::new();
 	let mut client_names = HashMap::new();
 
@@ -206,11 +199,7 @@ fn resolve_audio_nodes(pid: u32) -> Vec<(u32, String)> {
 			continue;
 		};
 
-		let Some(client_pid) = props.get("application.process.id").and_then(value_u32) else {
-			continue;
-		};
-
-		if !process_pids.contains(&client_pid) {
+		if !accept(props) {
 			continue;
 		}
 
@@ -228,6 +217,85 @@ fn resolve_audio_nodes(pid: u32) -> Vec<(u32, String)> {
 
 		client_names.insert(client_id, name);
 	}
+
+	(clients, client_names)
+}
+
+fn portal_instance_id_str(props: &Value) -> Option<String> {
+	let value = props.get("pipewire.access.portal.instance_id")?;
+	match value {
+		Value::String(s) => Some(s.clone()),
+		Value::Number(n) => Some(n.to_string()),
+		_ => None,
+	}
+}
+
+// Sandboxed apps report a sandbox-namespaced PID to PipeWire, so a host-PID
+// match won't work. Try, in order:
+//   1. host PID match (native apps)
+//   2. sandbox instance-id match (unambiguous; unique per running sandbox)
+//   3. binary-name match against process tree (last-resort fallback)
+fn resolve_clients(
+	objects: &[Value],
+	process_pids: &HashSet<u32>,
+	sandbox: Option<&SandboxInfo>,
+) -> (HashSet<u64>, HashMap<u64, String>) {
+	let by_pid = collect_clients(objects, |props| {
+		props
+			.get("application.process.id")
+			.and_then(value_u32)
+			.map(|p| process_pids.contains(&p))
+			.unwrap_or(false)
+	});
+
+	if !by_pid.0.is_empty() {
+		return by_pid;
+	}
+
+	if let Some(instance_id) = sandbox.and_then(|s| s.instance_id.as_deref()) {
+		let by_instance = collect_clients(objects, |props| {
+			portal_instance_id_str(props)
+				.map(|s| s == instance_id)
+				.unwrap_or(false)
+		});
+
+		if !by_instance.0.is_empty() {
+			return by_instance;
+		}
+	}
+
+	let process_binaries = process_tree_binaries(process_pids);
+
+	if process_binaries.is_empty() {
+		return by_pid;
+	}
+
+	collect_clients(objects, |props| {
+		props
+			.get("application.process.binary")
+			.and_then(Value::as_str)
+			.map(|b| process_binaries.contains(b))
+			.unwrap_or(false)
+	})
+}
+
+fn resolve_audio_nodes(pid: u32) -> Vec<(u32, String)> {
+	let process_pids = process_tree_pids(pid);
+	let sandbox = sandbox::detect(pid);
+
+	let Some(dump) = host::text("pw-dump", &[]) else {
+		return Vec::new();
+	};
+
+	let Ok(all) = serde_json::from_str::<Value>(&dump) else {
+		return Vec::new();
+	};
+
+	let Some(objects) = all.as_array() else {
+		return Vec::new();
+	};
+
+	let (clients, client_names) = resolve_clients(objects, &process_pids, sandbox.as_ref());
 
 	let mut result = Vec::new();
 
@@ -308,7 +376,7 @@ pub(crate) fn target_node_ids(pid: u32) -> Vec<u32> {
 
 fn node_volume(node_id: u32) -> Option<(f32, bool)> {
 	let node = node_id.to_string();
-	let output = host_text("wpctl", &["get-volume", &node])?;
+	let output = host::text("wpctl", &["get-volume", &node])?;
 
 	let volume = output
 		.strip_prefix("Volume:")?
@@ -322,9 +390,33 @@ fn node_volume(node_id: u32) -> Option<(f32, bool)> {
 	Some((volume, muted))
 }
 
-fn resolve_icon(class: &str) -> Option<String> {
+#[derive(Default)]
+pub(crate) struct DesktopEntry {
+	pub(crate) name: Option<String>,
+	pub(crate) icon_url: Option<String>,
+}
+
+fn resolve_desktop_entry(class: &str) -> DesktopEntry {
 	let script = r#"
 class="$1"
+
+# Path lists. Unquoted expansion below relies on these paths having no spaces.
+APP_DIRS="\
+$HOME/.local/share/applications \
+/usr/share/applications \
+$HOME/.local/share/flatpak/exports/share/applications \
+/var/lib/flatpak/exports/share/applications"
+
+ICON_DIRS="\
+$HOME/.local/share/icons \
+/usr/share/icons \
+$HOME/.local/share/flatpak/exports/share/icons \
+/var/lib/flatpak/exports/share/icons \
+/usr/share/pixmaps"
+
+STEAM_ROOTS="\
+$HOME/.local/share/Steam \
+$HOME/.steam/steam"
 
 # Steam/Proton windows normally use steam_app_<appid>.
 # Resolve these directly from Steam's local artwork cache.
@@ -332,8 +424,7 @@ case "$class" in
 	steam_app_*)
 		appid="${class#steam_app_}"
 
-		for steamroot in 			"$HOME/.local/share/Steam" 			"$HOME/.steam/steam"
-		do
+		for steamroot in $STEAM_ROOTS; do
 			cache="$steamroot/appcache/librarycache"
 
 			[ -d "$cache" ] || continue
@@ -345,14 +436,14 @@ case "$class" in
 				)"
 
 				if [ -n "$icon" ]; then
-					printf '%s' "$icon"
+					printf '\n%s' "$icon"
 					exit 0
 				fi
 			fi
 
 			# Older Steam cache layout.
 			if [ -f "$cache/${appid}_icon.jpg" ]; then
-				printf '%s' "$cache/${appid}_icon.jpg"
+				printf '\n%s' "$cache/${appid}_icon.jpg"
 				exit 0
 			fi
 		done
@@ -361,33 +452,36 @@ esac
 
 desktop=""
 
-for dir in \
-	"$HOME/.local/share/applications" \
-	"/usr/share/applications" \
-	"$HOME/.local/share/flatpak/exports/share/applications" \
-	"/var/lib/flatpak/exports/share/applications"
-do
+# Flatpak apps use their reverse-DNS app-id as both the window class and the
+# desktop-file basename, so try a direct filename match first.
+for dir in $APP_DIRS; do
 	[ -d "$dir" ] || continue
 
-	desktop="$(
-		grep -ril -m1 -i -F "StartupWMClass=$class" "$dir" 2>/dev/null |
-		head -n1
-	)"
-
-	[ -n "$desktop" ] && break
+	if [ -f "$dir/$class.desktop" ]; then
+		desktop="$dir/$class.desktop"
+		break
+	fi
 done
 
 if [ -z "$desktop" ]; then
-	for dir in \
-		"$HOME/.local/share/applications" \
-		"/usr/share/applications" \
-		"$HOME/.local/share/flatpak/exports/share/applications" \
-		"/var/lib/flatpak/exports/share/applications"
-	do
+	for dir in $APP_DIRS; do
 		[ -d "$dir" ] || continue
 
 		desktop="$(
-			grep -ril -m1 -i -F "Name=$class" "$dir" 2>/dev/null |
+			grep -Ril -m1 -i -F "StartupWMClass=$class" "$dir" 2>/dev/null |
+			head -n1
+		)"
+
+		[ -n "$desktop" ] && break
+	done
+fi
+
+if [ -z "$desktop" ]; then
+	for dir in $APP_DIRS; do
+		[ -d "$dir" ] || continue
+
+		desktop="$(
+			grep -Ril -m1 -i -F "Name=$class" "$dir" 2>/dev/null |
 			head -n1
 		)"
 
@@ -397,25 +491,21 @@ fi
 
 [ -n "$desktop" ] || exit 1
 
+# Unlocalized Name= only (skips Name[XX]= locale variants and GenericName=).
+name="$(sed -n 's/^Name=//p' "$desktop" | head -n1)"
 icon="$(sed -n 's/^Icon=//p' "$desktop" | head -n1)"
 [ -n "$icon" ] || exit 1
 
 if [ -f "$icon" ]; then
-	printf '%s' "$icon"
+	printf '%s\n%s' "$name" "$icon"
 	exit 0
 fi
 
-for root in \
-	"$HOME/.local/share/icons" \
-	"/usr/share/icons" \
-	"$HOME/.local/share/flatpak/exports/share/icons" \
-	"/var/lib/flatpak/exports/share/icons" \
-	"/usr/share/pixmaps"
-do
+for root in $ICON_DIRS; do
 	[ -d "$root" ] || continue
 
 	file="$(
-		find "$root" -type f \
+		find -L "$root" -type f \
 			\( -iname "$icon.svg" \
 			-o -iname "$icon.png" \
 			-o -iname "$icon.jpg" \
@@ -427,7 +517,7 @@ do
 
 	if [ -z "$file" ]; then
 		file="$(
-			find "$root" -type f \
+			find -L "$root" -type f \
 				\( -iname "$icon.svg" \
 				-o -iname "$icon.png" \
 				-o -iname "$icon.jpg" \
@@ -438,7 +528,7 @@ do
 	fi
 
 	if [ -n "$file" ]; then
-		printf '%s' "$file"
+		printf '%s\n%s' "$name" "$file"
 		exit 0
 	fi
 done
@@ -446,18 +536,48 @@ done
 exit 1
 "#;
 
-	let path = host_text("sh", &["-lc", script, "sh", class])?;
+	let Some(output) = host::text("sh", &["-lc", script, "sh", class]) else {
+		log::info!("desktop entry for {class:?}: script failed");
+		return DesktopEntry::default();
+	};
 
-	let mime = if path.to_lowercase().ends_with(".svg") {
+	let mut lines = output.split('\n');
+	let name_raw = lines.next().unwrap_or("").trim();
+	let path = lines.next().unwrap_or("").trim();
+
+	let name = if name_raw.is_empty() {
+		None
+	} else {
+		Some(clean_title(name_raw))
+	};
+
+	let icon_url = encode_icon_data_url(path);
+
+	log::info!(
+		"desktop entry for {class:?}: name={:?}, icon_path={:?}, icon_bytes={:?}",
+		name,
+		path,
+		icon_url.as_ref().map(|s| s.len())
+	);
+
+	DesktopEntry { name, icon_url }
+}
+
+fn encode_icon_data_url(path: &str) -> Option<String> {
+	if path.is_empty() {
+		return None;
+	}
+
+	let lower = path.to_lowercase();
+	let mime = if lower.ends_with(".svg") {
 		"image/svg+xml"
-	} else if path.to_lowercase().ends_with(".jpg") || path.to_lowercase().ends_with(".jpeg") {
+	} else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
 		"image/jpeg"
 	} else {
 		"image/png"
 	};
 
-	let bytes = host_bytes("cat", &[&path])?;
-
+	let bytes = host::bytes("cat", &[path])?;
 	let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
 
 	Some(format!("data:{mime};base64,{encoded}"))
@@ -583,8 +703,26 @@ pub async fn run() {
 			last_class = class.clone();
 
 			node_ids.clear();
-			title = clean_title(&class);
-			icon = resolve_icon(&class);
+			let mut entry = resolve_desktop_entry(&class);
+			// If the window class has no matching desktop entry (typical for
+			// Wine games launched via Heroic/Bottles etc), fall back to the
+			// sandbox's own desktop entry so we at least show the launcher's
+			// icon. choose_title() will replace the title with the PipeWire
+			// application.name once audio is resolved.
+			if entry.name.is_none()
+				&& entry.icon_url.is_none()
+				&& let Some(info) = sandbox::detect(pid)
+			{
+				log::info!(
+					"no desktop entry for class {class:?}; falling back to \
+					 sandbox app-id: kind={:?} app_id={:?}",
+					info.kind,
+					info.app_id
+				);
+				entry = resolve_desktop_entry(&info.app_id);
+			}
+			title = entry.name.unwrap_or_else(|| clean_title(&class));
+			icon = entry.icon_url;
 
 			last_node_lookup = Instant::now() - Duration::from_secs(10);
 
