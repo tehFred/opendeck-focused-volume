@@ -6,6 +6,8 @@
 mod actions;
 mod color;
 mod focused_watch;
+mod host;
+mod sandbox;
 
 use actions::focused_app_volume;
 use openaction::*;

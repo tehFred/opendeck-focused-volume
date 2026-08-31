@@ -1,11 +1,9 @@
-use std::path::Path;
-use std::process::Command as ProcessCommand;
-
 use openaction::*;
 use serde::{Deserialize, Serialize};
 
 use crate::color::BarColors;
 use crate::focused_watch;
+use crate::host;
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
 pub struct FocusedAppVolumeSettings {
@@ -90,41 +88,8 @@ impl Action for FocusedAppVolumeAction {
 }
 
 impl FocusedAppVolumeAction {
-	fn host_output(program: &str, args: &[&str]) -> Option<String> {
-		let output = if Path::new("/.flatpak-info").exists() {
-			ProcessCommand::new("flatpak-spawn")
-				.arg("--host")
-				.arg(program)
-				.args(args)
-				.output()
-				.ok()?
-		} else {
-			ProcessCommand::new(program).args(args).output().ok()?
-		};
-
-		if !output.status.success() {
-			return None;
-		}
-
-		Some(String::from_utf8_lossy(&output.stdout).trim().to_owned())
-	}
-
-	fn host_command(program: &str, args: &[&str]) -> bool {
-		let status = if Path::new("/.flatpak-info").exists() {
-			ProcessCommand::new("flatpak-spawn")
-				.arg("--host")
-				.arg(program)
-				.args(args)
-				.status()
-		} else {
-			ProcessCommand::new(program).args(args).status()
-		};
-
-		status.map(|s| s.success()).unwrap_or(false)
-	}
-
 	fn focused_pid() -> Option<u32> {
-		Self::host_output("kdotool", &["getactivewindow", "getwindowpid"])?
+		host::text("kdotool", &["getactivewindow", "getwindowpid"])?
 			.parse()
 			.ok()
 	}
@@ -162,9 +127,9 @@ impl FocusedAppVolumeAction {
 		for node_id in node_ids {
 			let node = node_id.to_string();
 
-			Self::host_command("wpctl", &["set-mute", &node, "0"]);
+			host::success("wpctl", &["set-mute", &node, "0"]);
 
-			Self::host_command("wpctl", &["set-volume", &node, &target]);
+			host::success("wpctl", &["set-volume", &node, &target]);
 		}
 
 		focused_watch::render_instance(instance, &state).await;
@@ -192,7 +157,7 @@ impl FocusedAppVolumeAction {
 		for node_id in node_ids {
 			let node = node_id.to_string();
 
-			Self::host_command("wpctl", &["set-mute", &node, target]);
+			host::success("wpctl", &["set-mute", &node, target]);
 		}
 
 		focused_watch::render_instance(instance, &state).await;
