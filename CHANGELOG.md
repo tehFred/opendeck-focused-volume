@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.4 - 2026-12-23
+
+- kdotool is now bundled with the plugin (built from upstream v0.3.0, Apache-2.0, licence in `third_party/kdotool/`), so it no longer has to be installed separately. A kdotool already installed on the system is still preferred. (#1)
+- Logs which kdotool is in use, and warns once if none can be found.
+
 ## 0.1.3 - 2026-12-23
 
 - App names now come from the desktop file KWin associates with the window (the name KDE's task manager shows), queried via KWin's D-Bus getWindowInfo; fallbacks are desktop-file matching and a cleaned-up window class (com.anthropic.Claude -> Claude). Generic audio stream names such as Discord's "WEBRTC VoiceEngine" are no longer used as titles.

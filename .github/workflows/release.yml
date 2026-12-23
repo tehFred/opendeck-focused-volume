@@ -13,6 +13,7 @@ env:
   CARGO_TERM_COLOR: always
   PLUGIN: io.github.tehfred.focusedvolume.sdPlugin
   BINARY: opendeck-focused-volume
+  KDOTOOL_VERSION: v0.3.0
 
 jobs:
   build:
@@ -40,11 +41,18 @@ jobs:
       - name: Build
         run: cargo build --release --target ${{ matrix.target }}
 
+      - name: Build bundled kdotool
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libdbus-1-dev pkg-config
+          cargo install --locked --git https://github.com/jinliu/kdotool --tag "$KDOTOOL_VERSION" --root kdotool-build
+
       - name: Stage binary
         run: |
           mkdir -p "stage/${{ matrix.target }}/bin"
           cp "target/${{ matrix.target }}/release/$BINARY" \
              "stage/${{ matrix.target }}/bin/$BINARY"
+          cp kdotool-build/bin/kdotool "stage/${{ matrix.target }}/bin/kdotool"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -71,9 +79,10 @@ jobs:
           cp assets/manifest.json "$PLUGIN/"
           cp -r assets/icons "$PLUGIN/"
           cp -r assets/propertyInspector "$PLUGIN/"
+          cp -r assets/third_party "$PLUGIN/"
           cp -r bins/* "$PLUGIN/"
 
-          chmod 755 "$PLUGIN"/*/bin/$BINARY
+          chmod 755 "$PLUGIN"/*/bin/$BINARY "$PLUGIN"/*/bin/kdotool
 
           zip -r "$PLUGIN.zip" "$PLUGIN"
 

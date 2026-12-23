@@ -26,7 +26,7 @@ Switch from Spotify to a game, Signal, Firefox, or another application and the d
 - KDE Plasma / KWin
 - PipeWire + WirePlumber
 - OpenDeck
-- kdotool
+- kdotool (bundled with the plugin; a system-installed kdotool is used instead if present)
 - wpctl
 - pw-dump
 - qdbus6, qdbus or gdbus (optional, for KDE's app names; falls back without it)
@@ -88,6 +88,8 @@ This project was derived from and builds upon:
   https://github.com/sjourdois/opendeck-pipewire
 - OpenAction
   https://github.com/OpenActionAPI
+- kdotool by Jin Liu (Apache-2.0), bundled for focus detection
+  https://github.com/jinliu/kdotool
 - OpenDeck
   https://github.com/nekename/OpenDeck
 

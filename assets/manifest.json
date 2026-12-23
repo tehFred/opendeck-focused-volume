@@ -2,7 +2,7 @@
   "Name": "KDE Focused App Volume",
   "Description": "Control the volume of whichever application is currently focused in KDE Plasma.",
   "Author": "tehFred",
-  "Version": "0.1.3",
+  "Version": "0.1.4",
   "CodePaths": {
     "x86_64-unknown-linux-gnu": "x86_64-unknown-linux-gnu/bin/opendeck-focused-volume",
     "aarch64-unknown-linux-gnu": "aarch64-unknown-linux-gnu/bin/opendeck-focused-volume"

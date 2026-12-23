@@ -4,6 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -202,15 +203,35 @@ struct Poll {
 	volumes: HashMap<u32, Option<(f32, bool)>>,
 }
 
+/// kdotool shipped next to the plugin binary; the host's own kdotool is preferred.
+static BUNDLED_KDOTOOL: LazyLock<String> = LazyLock::new(|| {
+	std::env::current_exe()
+		.ok()
+		.and_then(|exe| exe.parent().map(|dir| dir.join("kdotool")))
+		.map(|path| path.to_string_lossy().into_owned())
+		.unwrap_or_default()
+});
+
+static NO_KDOTOOL_WARNED: AtomicBool = AtomicBool::new(false);
+
 const POLL_SCRIPT: &str = r#"
-last="$1"
-shift
-wid="$(kdotool getactivewindow 2>/dev/null)" || exit 1
+bundled="$1"
+last="$2"
+shift 2
+if command -v kdotool >/dev/null 2>&1; then
+	kd=kdotool
+elif [ -x "$bundled" ]; then
+	kd="$bundled"
+else
+	printf 'error=no-kdotool\n'
+	exit 0
+fi
+wid="$("$kd" getactivewindow 2>/dev/null)" || exit 1
 [ -n "$wid" ] || exit 1
 printf 'window=%s\n' "$wid"
 if [ "$wid" != "$last" ]; then
-	pid="$(kdotool getwindowpid "$wid" 2>/dev/null)"
-	class="$(kdotool getwindowclassname "$wid" 2>/dev/null)"
+	pid="$("$kd" getwindowpid "$wid" 2>/dev/null)"
+	class="$("$kd" getwindowclassname "$wid" 2>/dev/null)"
 	appid="$(tr '\0' '\n' 2>/dev/null < "/proc/$pid/environ" | sed -n 's/^SteamAppId=//p;s/^SteamGameId=//p' | grep -E '^[0-9]+$' | head -n1)"
 	desktop=""
 	for q in qdbus6 qdbus; do
@@ -221,7 +242,7 @@ if [ "$wid" != "$last" ]; then
 	if [ -z "$desktop" ] && command -v gdbus >/dev/null 2>&1; then
 		desktop="$(gdbus call --session --dest org.kde.KWin --object-path /KWin --method org.kde.KWin.getWindowInfo "$wid" 2>/dev/null | grep -o "'desktopFile': <'[^']*'>" | sed "s/.*<'\(.*\)'>/\1/")"
 	fi
-	printf 'pid=%s\nclass=%s\nappid=%s\ndesktop=%s\n' "$pid" "$class" "$appid" "$desktop"
+	printf 'kdotool=%s\npid=%s\nclass=%s\nappid=%s\ndesktop=%s\n' "$kd" "$pid" "$class" "$appid" "$desktop"
 fi
 for node in "$@"; do
 	printf 'node=%s %s\n' "$node" "$(wpctl get-volume "$node" 2>/dev/null)"
@@ -231,7 +252,13 @@ done
 async fn poll(last_window: &str, node_ids: &[u32]) -> Option<Poll> {
 	let nodes: Vec<String> = node_ids.iter().map(u32::to_string).collect();
 
-	let mut args = vec!["-c", POLL_SCRIPT, "sh", last_window];
+	let mut args = vec![
+		"-c",
+		POLL_SCRIPT,
+		"sh",
+		BUNDLED_KDOTOOL.as_str(),
+		last_window,
+	];
 	args.extend(nodes.iter().map(String::as_str));
 
 	let output = host_text("sh", &args).await?;
@@ -267,6 +294,23 @@ async fn poll(last_window: &str, node_ids: &[u32]) -> Option<Poll> {
 			_ => {
 				fields.insert(key, value.trim());
 			}
+		}
+	}
+
+	if fields.get("error") == Some(&"no-kdotool") {
+		if !NO_KDOTOOL_WARNED.swap(true, Ordering::Relaxed) {
+			warn!(
+				"kdotool not found on the host and no bundled copy at {}",
+				BUNDLED_KDOTOOL.as_str()
+			);
+		}
+		return None;
+	}
+
+	if let Some(kd) = fields.get("kdotool") {
+		static LOGGED: AtomicBool = AtomicBool::new(false);
+		if !LOGGED.swap(true, Ordering::Relaxed) {
+			info!("using kdotool: {kd}");
 		}
 	}
 
