@@ -21,11 +21,16 @@
 			const stepValue = document.getElementById("stepValue");
 			const unmute = document.getElementById("unmute");
 			const mute = document.getElementById("mute");
+			const mode = document.getElementById("mode");
+			const modeRow = document.getElementById("modeRow");
 
 			step.value = settings.step ?? 5;
 			stepValue.innerText = step.value + "%";
 			unmute.value = settings.unmute_color ?? "#3db36b";
 			mute.value = settings.mute_color ?? "#ff3b30";
+			mode.value = ["up", "down", "mute"].includes(settings.mode) ? settings.mode : "up";
+			// Key mode only matters for normal keys, not dials.
+			if (inActionInfo.payload.controller === "Encoder") modeRow.style.display = "none";
 
 			step.addEventListener("input", () => {
 				stepValue.innerText = step.value + "%";
@@ -37,7 +42,7 @@
 					context: inActionInfo.context,
 					payload: {
 						step: parseInt(step.value, 10),
-						mode: "up",
+						mode: mode.value,
 						unmute_color: unmute.value,
 						mute_color: mute.value
 					}
@@ -53,6 +58,15 @@
 		<div class="action-desc">
 			Controls whichever KDE window currently has focus.
 			Rotate for volume; press or tap to mute.
+		</div>
+
+		<div class="sdpi-item" id="modeRow">
+			<div class="sdpi-item-label">Key action</div>
+			<select id="mode" class="sdpi-item-value" onchange="update()">
+				<option value="up">Volume up</option>
+				<option value="down">Volume down</option>
+				<option value="mute">Toggle mute</option>
+			</select>
 		</div>
 
 		<div class="sdpi-item">
